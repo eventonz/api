@@ -252,6 +252,10 @@ function buildTabbedTable(livetiming, ds, raceobj) {
 
     const obj = { data: row };
     if (isEstimate) obj.style = 'estimate';
+    // Course distance of the point (v2.splits.accum_km) — apps use it for
+    // progress and pace estimates instead of parsing "10K" out of the name.
+    const km = Number(sp.split_distance);
+    if (km > 0) obj.km = km;
     timeRows.push(obj);
   }
   const tabs = [{ name: 'Time', columns: timeColumns, rows: timeRows }];
