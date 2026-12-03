@@ -256,6 +256,9 @@ function buildTabbedTable(livetiming, ds, raceobj) {
     // progress and pace estimates instead of parsing "10K" out of the name.
     const km = Number(sp.split_distance);
     if (km > 0) obj.km = km;
+    // The point's CMS type (start / checkpoint / finish) — apps decide
+    // "finished" from this, not from "Finish" in the name ("Run1 Finish").
+    if (sp.split_type) obj.type = String(sp.split_type).toLowerCase();
     timeRows.push(obj);
   }
   const tabs = [{ name: 'Time', columns: timeColumns, rows: timeRows }];
@@ -368,12 +371,14 @@ function appendLegs(items, livetiming, ds) {
 
     // Every configured leg is listed — uncrossed ones with "-" — so the app
     // knows the discipline sequence (swim → bike → run) before they finish.
+    // CMS Pace unit "None" (speed_type 'none'): a time-only leg such as Shooting.
+    const timeOnly = leg.speed_type === 'none';
     const unit = paceUnits.normaliseUnit(leg.speed_type) || ds.paceUnit || 'pace_km';
     const secs = paceUnits.toSecs(result);
-    const shown = result
+    const shown = result && !timeOnly
       ? (paceUnits.format(unit, { paceMinKm: leg.pace_minkm, speedKmh: leg.speed_kmh, seconds: secs, distanceKm: leg.distance }) || pace || '')
       : '';
-    resolved.push({ label, icon, result, pace: shown, unit: paceUnits.unitLabel(unit),
+    resolved.push({ label, icon, result, pace: shown, unit: timeOnly ? '' : paceUnits.unitLabel(unit),
                     dist: leg.distance != null && Number(leg.distance) > 0 ? `${Number(leg.distance)} km` : '' });
   }
 

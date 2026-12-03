@@ -98,3 +98,21 @@ test('a leg value that is not a duration is treated as uncrossed (RaceResult [T1
   const rows = table.splits.filter((r) => r.style !== 'header').map((r) => r.data.slice(0, 2));
   expect(rows).toEqual([['Swim', '00:38:08'], ['T1', '-']]);
 });
+
+test('a leg with Pace unit "None" shows its time with no pace (Samla 200 Shooting)', () => {
+  const livetiming = {
+    contest_id: '1', contest_name: 'Samla 200', contest_distance: 200, finish_status: 0,
+    result: '', showPace: true, showRank: true, splits: [],
+    legs: [
+      { label: 'Run2', icon: 'runner', leg_result: '03:06:35', leg_pace: '5:40', speed_type: 'pace_km', distance: 33, pace_minkm: '5:40' },
+      { label: 'Shooting', icon: '', leg_result: '00:03:44', leg_pace: '4.0km/hr', speed_type: 'none', distance: 0.25, speed_kmh: '4.0' },
+    ],
+  };
+  const raceobj = { timezone: 'Asia/Qatar', events: [evt] };
+  const header = buildHeader(livetiming, raceobj, { bib: '1', athleteId: '65', contest: '1' });
+  const items = athleteDetailV2.build(livetiming, raceobj, {}, header).version2.items;
+  const rows = items.find((i) => i.type === 'splits').splits.filter((r) => r.style !== 'header');
+  const shooting = rows.find((r) => r.data[0] === 'Shooting').data;
+  expect([shooting[1], shooting[2], shooting[5]]).toEqual(['00:03:44', '', '']);
+  expect(rows.find((r) => r.data[0] === 'Run2').data[2]).not.toBe('');
+});

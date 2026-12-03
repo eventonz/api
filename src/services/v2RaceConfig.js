@@ -116,7 +116,9 @@ async function v2RaceObj(eventId) {
       })),
       legs: legs.filter((l) => String(l.race_id) === String(c.race_id) && String(l.contest_id) === key)
         .map((l) => ({ id: Number(l.id), rr_splitid: l.rr_legid ?? 0, label: rrText(l.label),
-                       icon: l.icon, speed_type: normaliseUnit(l.speed_type) || contestUnit(c.pace_unit, eventUnits),
+                       icon: l.icon,
+                       // 'none' = time only (Shooting): kept as-is so the legs table shows no pace.
+                       speed_type: l.speed_type === 'none' ? 'none' : (normaliseUnit(l.speed_type) || contestUnit(c.pace_unit, eventUnits)),
                        distance: l.distance_m == null ? null : Number(l.distance_m) / 1000 })),
       // split_id = v2.splits.id — athleteDetailV2 matches cameras on the split id.
       live_cameras: cameras
