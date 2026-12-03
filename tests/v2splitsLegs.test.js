@@ -81,3 +81,20 @@ test('the summary carries the contest "use estimates" setting so apps can skip t
   expect(top(off).use_estimates).toBe(false);
   expect(top(on).use_estimates).toBe(true);
 });
+
+test('a leg value that is not a duration is treated as uncrossed (RaceResult [T1] → "1", Samla 200)', () => {
+  const livetiming = {
+    contest_id: '1', contest_name: 'Samla 200', contest_distance: 200, finish_status: 0,
+    result: '', showPace: true, showRank: true, splits: [],
+    legs: [
+      { label: 'Swim', icon: 'swimmer', leg_result: '00:38:08', leg_pace: '' },
+      { label: 'T1', icon: 'transition', leg_result: '1', leg_pace: '' },
+    ],
+  };
+  const raceobj = { timezone: 'Asia/Qatar', events: [evt] };
+  const header = buildHeader(livetiming, raceobj, { bib: '1', athleteId: '65', contest: '1' });
+  const items = athleteDetailV2.build(livetiming, raceobj, {}, header).version2.items;
+  const table = items.find((i) => i.type === 'splits');
+  const rows = table.splits.filter((r) => r.style !== 'header').map((r) => r.data.slice(0, 2));
+  expect(rows).toEqual([['Swim', '00:38:08'], ['T1', '-']]);
+});

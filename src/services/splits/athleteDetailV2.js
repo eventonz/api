@@ -329,7 +329,11 @@ function appendLegs(items, livetiming, ds) {
     const label = leg.label?.trim() || 'Leg';
     const icon  = leg.icon || '';
     let result  = leg.leg_result?.trim() || '';
-    let pace    = leg.leg_pace || '';
+    // A leg duration always has a colon. RaceResult resolves a bare [T1]…[T5]
+    // to a built-in field (Samla 200, 3 Dec 2026: every athlete's T1–T5 came
+    // through as "1"…"5"), so anything else is not a time — treat as uncrossed.
+    if (!result.includes(':')) result = '';
+    let pace    = result ? (leg.leg_pace || '') : '';
 
     // Calc fallback (racetec/timit) — only kicks in if transformer didn't set
     // leg_result. For sportsplits this is rare.
