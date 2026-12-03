@@ -59,6 +59,23 @@ test('RaceTec error or unknown athlete → null (caller falls through), never th
   expect(await v2racetec.transform({ race: { racetec_apikey: null }, bib: '1', raceobj, contest: '4' })).toBeNull();
 });
 
+test('estimate on the last crossed row (live RaceTec layout) lands on the next split', () => {
+  const rows = v2racetec.toRecords({
+    start_tod: '08:20:00', finish_tod: '', finish_time: '',
+    splits: [
+      { split_id: 2,  order: 1, name: 'Start',   race_time: '00:00:00', tod: '08:25:00' },
+      { split_id: 5,  order: 2, name: '3 Miles', race_time: '00:01:59', tod: '08:27:00', estimated_next_split_race_time: '00:09:24', estimated_next_split_tod: '08:29:24' },
+      { split_id: 6,  order: 3, name: '6 Miles', race_time: '00:07:59', tod: '08:33:00', estimated_next_split_race_time: '00:18:58', estimated_next_split_tod: '08:38:58' },
+      { split_id: 7,  order: 4, name: '9 Miles', race_time: '', tod: '', estimated_next_split_race_time: '', estimated_next_split_tod: '' },
+      { split_id: 10, order: 5, name: '13.1M',   race_time: '', tod: '', estimated_next_split_race_time: '', estimated_next_split_tod: '' },
+    ],
+  }, [{ rr_splitid: 2 }, { rr_splitid: 5 }, { rr_splitid: 6 }, { rr_splitid: 7 }, { rr_splitid: 10 }]);
+  const by = Object.fromEntries(rows.map((r) => [r.rr_id, r]));
+  expect(by[7]).toMatchObject({ predicted: '00:18:58', predicted_tod: '08:38:58' });
+  expect(by[6].predicted).toBe('');     // crossed rows never carry a prediction
+  expect(by[10].predicted).toBe('');    // RaceTec only estimates one split ahead
+});
+
 describe('mergePushed', () => {
   const { mergePushed } = require('../src/services/splits/v2racetec');
   test('adds a pushed crossing RaceTec does not list, and fills an untimed one', () => {

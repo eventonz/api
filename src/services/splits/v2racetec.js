@@ -39,6 +39,16 @@ function toRecords(data, cfgSplits) {
   const ids = cfgSplits.map((s) => Number(s.rr_splitid)).filter((n) => n > 0);
   const firstId = ids[0], lastId = ids[ids.length - 1];
   const finished = str(data.finish_tod) !== '' || str(data.finish_time) !== '';
+  // RaceTec puts estimated_next_split_* on the LAST CROSSED row (it is the ETA
+  // at the following split), so carry it forward onto the next row in order.
+  const ordered = [...data.splits].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+  const carried = new Map();   // split_id → { race, tod } from the row before it
+  ordered.forEach((sp, i) => {
+    const next = ordered[i + 1];
+    if (next && str(sp.tod) !== '' && str(sp.estimated_next_split_race_time)) {
+      carried.set(Number(next.split_id) || 0, { race: str(sp.estimated_next_split_race_time), tod: str(sp.estimated_next_split_tod) });
+    }
+  });
   return data.splits.map((sp) => {
     const id = Number(sp.split_id) || 0;
     const isStart = id === firstId;
@@ -60,10 +70,13 @@ function toRecords(data, cfgSplits) {
       rec.rank_gender = str(data.gender_pos) || rec.rank_gender;
       rec.rank_ag = str(data.category_pos) || rec.rank_ag;
     }
-    // Predictions only on points not yet crossed.
-    if (rec.tod === '' && str(sp.estimated_next_split_race_time)) {
-      rec.predicted = str(sp.estimated_next_split_race_time);
-      rec.predicted_tod = str(sp.estimated_next_split_tod);
+    // Predictions only on points not yet crossed: the row's own estimate,
+    // else the one carried from the crossed row before it.
+    if (rec.tod === '') {
+      const own = str(sp.estimated_next_split_race_time);
+      const prev = carried.get(id);
+      if (own) { rec.predicted = own; rec.predicted_tod = str(sp.estimated_next_split_tod); }
+      else if (prev) { rec.predicted = prev.race; rec.predicted_tod = prev.tod; }
     }
     return rec;
   });
