@@ -155,7 +155,11 @@ function buildSummaryItem(livetiming, raceobj) {
 
   // Race over (v2 lifecycle done): non-finishers stopped somewhere on course —
   // don't keep their clock running for days.
-  if (!isFinished && raceobj?.live_state === 'done') shouldTick = false;
+  // Apps (100.0.23+) show DID NOT FINISH for a started athlete with status 'dnf'.
+  if (!isFinished && raceobj?.live_state === 'done') {
+    shouldTick = false;
+    if (isStarted) summary.top.status = 'dnf';
+  }
 
   summary.top.live = { racetime: liveRaceTime, ticking: shouldTick };
   return { type: 'summary', data: summary };

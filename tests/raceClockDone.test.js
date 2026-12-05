@@ -24,3 +24,16 @@ test('clock stops for non-finishers once the race is done', () => {
 test('v1 race objects (no live_state) are unchanged', () => {
   expect(live({ events: [], timezone: 'UTC' }).ticking).toBe(true);
 });
+
+const top = (raceobj, finish_status = '3') =>
+  buildHeader({ ...started(), finish_status }, raceobj, { bib: '162', athleteId: '162', contest: '1' })
+    .results.version2.items[0].data.top;
+
+test('started non-finishers of a done race are marked dnf', () => {
+  expect(top({ events: [], timezone: 'UTC', live_state: 'done' }).status).toBe('dnf');
+});
+
+test('no dnf while live, or for finishers', () => {
+  expect(top({ events: [], timezone: 'UTC', live_state: 'live' }).status).toBeUndefined();
+  expect(top({ events: [], timezone: 'UTC', live_state: 'done' }, '4').status).toBeUndefined();
+});
