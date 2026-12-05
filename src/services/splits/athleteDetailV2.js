@@ -470,8 +470,27 @@ function build(livetiming, raceobj, displaySettings, header) {
   }
 
   appendLegs(items, livetiming, ds);
+  freezeDnfClock(items);
 
   return header.results;
 }
 
-module.exports = { build };
+/**
+ * Did not finish: shipped apps (≤ 100.0.22) run the race clock from the last
+ * split's time of day even when the server says it isn't ticking. Without a
+ * time of day on that row they show its race time, frozen.
+ */
+function freezeDnfClock(items) {
+  const summary = items.find((it) => it.type === 'summary');
+  if (summary?.data?.top?.status !== 'dnf') return;
+  for (const it of items) {
+    if (it.type !== 'tabbedtable') continue;
+    const rows = (it.tabs || []).find((t) => t.name === 'Time')?.rows || [];
+    const crossed = (r) => r.style !== 'header' && Array.isArray(r.data) && r.data.length > 2
+      && r.data[1] && r.data[1] !== '-' && !String(r.data[1]).startsWith('*');
+    const last = [...rows].reverse().find(crossed);
+    if (last) last.data[2] = '-';
+  }
+}
+
+module.exports = { build, freezeDnfClock };

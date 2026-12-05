@@ -37,3 +37,23 @@ test('no dnf while live, or for finishers', () => {
   expect(top({ events: [], timezone: 'UTC', live_state: 'live' }).status).toBeUndefined();
   expect(top({ events: [], timezone: 'UTC', live_state: 'done' }, '4').status).toBeUndefined();
 });
+
+const { freezeDnfClock } = require('../src/services/splits/athleteDetailV2');
+
+test('dnf: last crossed row loses its time of day so old apps freeze the clock', () => {
+  const rows = [
+    { style: 'header', data: ['Split', 'Race Time', 'Time of Day'] },
+    { data: ['CP9', '11:08:17', '20:08:22'] },
+    { data: ['CP10', '11:22:17', '20:22:22'] },
+    { data: ['CP11', '-', '-'] },
+    { data: ['Finish', '*italic*30:00:00', '*italic*-'] },
+  ];
+  const items = (status) => [
+    { type: 'summary', data: { top: { status } } },
+    { type: 'tabbedtable', tabs: [{ name: 'Time', rows: rows.map((r) => ({ ...r, data: [...r.data] })) }] },
+  ];
+  const dnf = items('dnf'); freezeDnfClock(dnf);
+  expect(dnf[1].tabs[0].rows.map((r) => r.data[2])).toEqual(['Time of Day', '20:08:22', '-', '-', '*italic*-']);
+  const live = items(undefined); freezeDnfClock(live);
+  expect(live[1].tabs[0].rows[2].data[2]).toBe('20:22:22');
+});
