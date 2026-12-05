@@ -29,7 +29,7 @@ function rrText(v) {
 
 async function v2RaceObj(eventId) {
   const { rows: races } = await pool.query(
-    `SELECT r.id, r.name, r.time_zone, r.status
+    `SELECT r.id, r.name, r.time_zone, r.status, r.live_state
        FROM v2.races r WHERE r.event_id = $1 ORDER BY r.id`,
     [eventId]
   );
@@ -150,6 +150,7 @@ async function v2RaceObj(eventId) {
     r_id: race.id,
     timezone: race.time_zone || ev[0]?.event_json?.timeZone || 'UTC',
     islive: String(race.status || '').toLowerCase() === 'live',
+    live_state: race.live_state || '',
     use_redis: false,
     israceresult: false,
     results_table: null,

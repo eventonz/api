@@ -153,6 +153,10 @@ function buildSummaryItem(livetiming, raceobj) {
     }
   }
 
+  // Race over (v2 lifecycle done): non-finishers stopped somewhere on course —
+  // don't keep their clock running for days.
+  if (!isFinished && raceobj?.live_state === 'done') shouldTick = false;
+
   summary.top.live = { racetime: liveRaceTime, ticking: shouldTick };
   return { type: 'summary', data: summary };
 }
