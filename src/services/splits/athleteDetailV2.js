@@ -264,8 +264,11 @@ function buildTabbedTable(livetiming, ds, raceobj) {
   const tabs = [{ name: 'Time', columns: timeColumns, rows: timeRows }];
 
   // --- Pace tab --- value in the contest's unit (CMS Pace unit; auto = event
-  // units). RR's own pace/speed feed it; a swim /100m or anything RR left
-  // blank is derived from the segment time over the segment distance.
+  // units). Each visible row is the segment from the previous VISIBLE point
+  // (time over v2.splits.accum_km), matching the Time tab's segment column.
+  // The timer's own pace/speed is only a fallback: RaceTec measures from the
+  // previous mat including hidden ones and its finish pace is unreliable
+  // (MK Winter Half 6 Dec: 43:37/km for a 3:31/km runner).
   if (ds.showPace) {
     const unit = ds.paceUnit;
     const label = paceUnits.unitLabel(unit);
@@ -274,16 +277,17 @@ function buildTabbedTable(livetiming, ds, raceobj) {
     let prevSecs = null, prevDist = null;
     for (let i = 0; i < total; i++) {
       const sp = splits[i];
+      if (sp.visible !== 1) continue;
       const secs = (sp.RaceTime && !isStarred(sp.RaceTime)) ? paceUnits.toSecs(sp.RaceTime) : null;
-      const dist = sp.split_distance != null ? Number(sp.split_distance) : null;
+      const dist = sp.split_distance != null && sp.split_distance !== '' ? Number(sp.split_distance) : null;
       let value = '';
       if (secs != null) {
-        const seg = (prevSecs != null && prevDist != null && dist != null && dist > prevDist)
-          ? { seconds: secs - prevSecs, distanceKm: dist - prevDist } : {};
-        value = paceUnits.format(unit, { paceMinKm: sp.split_pace, speedKmh: sp.split_speed, ...seg });
-        prevSecs = secs; if (dist != null) prevDist = dist;
+        const ownSeg = prevSecs != null && prevDist != null && dist != null && dist > prevDist && secs > prevSecs;
+        value = ownSeg
+          ? paceUnits.format(unit, { seconds: secs - prevSecs, distanceKm: dist - prevDist })
+          : paceUnits.format(unit, { paceMinKm: sp.split_pace, speedKmh: sp.split_speed });
+        prevSecs = secs; prevDist = dist;
       }
-      if (sp.visible !== 1) continue;
       paceRows.push({ data: [sp.name, value || '-'] });
     }
     tabs.push({ name: 'Pace', columns: paceColumns, unit, unit_label: label, rows: paceRows });
