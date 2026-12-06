@@ -52,3 +52,11 @@ test('not live → accepted but not queued; unknown race → 400', async () => {
   expect(mockPushed).toHaveLength(0);
   expect((await app.inject({ method: 'POST', url: '/v2/tracks/sportsplits/1', payload: crossing })).statusCode).toBe(400);
 });
+
+test('a multi-MB timer catch-up upload is accepted, not 413 (Fastify default is 1 MB)', async () => {
+  const app = await build();
+  const big = Array.from({ length: 8000 }, (_, i) => ({ ...crossing, race_no: String(i), split_name: 'x'.repeat(150) }));
+  const res = await app.inject({ method: 'POST', url: '/v2/tracks/sportsplits/19801', payload: big });
+  expect(Buffer.byteLength(JSON.stringify(big))).toBeGreaterThan(1024 * 1024);
+  expect(res.statusCode).toBe(202);
+});

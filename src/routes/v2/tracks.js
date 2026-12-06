@@ -30,6 +30,7 @@ const RAW_TTL     = 7 * 24 * 3600;
 const RAW_MAX     = 64 * 1024;        // bytes of body kept per push
 const LOOKUP_TTL  = 30; // seconds — race state cache; a Stop Live lands within this
 const ACCEPT_LIVE = new Set(['armed', 'live', 'finalising']);
+const BODY_LIMIT  = 20 * 1024 * 1024; // RaceTec catch-up uploads can be several MB (Fastify default 1 MB)
 
 // Platform key → [{ id, live_state, status }] for every v2 race carrying it:
 // RaceResult = rr_raceid (one RR event can back several races), RaceTec =
@@ -166,14 +167,17 @@ async function v2TracksRoutes(app) {
   };
 
   app.post('/raceresult/:rr_eventid', {
+    bodyLimit: BODY_LIMIT,
     schema: { params: { type: 'object', properties: { rr_eventid: { type: 'integer' } }, required: ['rr_eventid'] } },
   }, ingest('raceresult', 'RaceResult'));
 
   app.post('/racetec/:apikey', {
+    bodyLimit: BODY_LIMIT,
     schema: { params: { type: 'object', properties: { apikey: { type: 'string', minLength: 8, maxLength: 80 } }, required: ['apikey'] } },
   }, ingest('racetec', 'RaceTec'));
 
   app.post('/sportsplits/:raceid', {
+    bodyLimit: BODY_LIMIT,
     schema: { params: { type: 'object', properties: { raceid: { type: 'integer' } }, required: ['raceid'] } },
   }, ingest('sportsplits', 'Sportsplits'));
 }
