@@ -61,12 +61,13 @@ function splitName(full) {
  * @param {string} o.tz          race time zone (tod is local wall clock)
  * @param {number} [o.scale=1]   speed multiplier (10 = a 4 h marathon in 24 min)
  * @param {number} [o.waveGapS=60]  seconds between contest starts
+ * @param {number} [o.startSpreadS=30]  seconds a wave takes to cross the start mat
  * @param {number} [o.seed=1]
  * @param {number} [o.dnsRate=0.02] [o.dnfRate=0.03] [o.missRate=0.03]
  * @returns {{ athletes: Array, crossings: Array<{at, athlete_id, rec}> }}
  *   athletes[i].points = [{at, km}] the true path (start → last point reached).
  */
-function planRace({ athletes, contests, splits, startMs, tz, scale = 1, waveGapS = 60, seed = 1,
+function planRace({ athletes, contests, splits, startMs, tz, scale = 1, waveGapS = 60, startSpreadS = 30, seed = 1,
   dnsRate = 0.02, dnfRate = 0.03, missRate = 0.03 }) {
   const rand = rng(seed);
   const between = (lo, hi) => lo + (hi - lo) * rand();
@@ -96,7 +97,7 @@ function planRace({ athletes, contests, splits, startMs, tz, scale = 1, waveGapS
     const [lo, hi] = speedRange(plan.distance_km);
     const base = (between(lo, hi) + between(lo, hi)) / 2 * scale; // bell-ish
     const fade = between(0, 0.12);
-    const startOffsetS = between(0, 30);
+    const startOffsetS = between(0, startSpreadS);
     const dns = rand() < dnsRate;
     const dnf = rand() < dnfRate;
     const miss = rand() < missRate;

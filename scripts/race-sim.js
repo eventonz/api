@@ -6,6 +6,9 @@
  *
  *   node scripts/race-sim.js setup [--rebuild]     # clone the test race into event "race-sim" on dev app 901
  *   node scripts/race-sim.js run [options]         # reset, Go live, push crossings as the race happens
+ *   node scripts/race-sim.js grow --athletes 35000 [--mix 3500,4000,27500]
+ *                                                  # load test: synthetic startlist (bibs 100000+), split per contest
+ *   node scripts/race-sim.js shrink                # drop the synthetic athletes + their results/keys
  *   node scripts/race-sim.js stop                  # live_state → done
  *
  * run options:
@@ -19,6 +22,10 @@
  *                     as that run): no reset, no crossings pushed
  *   --seed 1          same seed = same race
  *   --target URL      API that receives the pushes (default https://eventoapi.com)
+ *   --wave-gap 60     seconds between contest starts
+ *   --start-spread 30 seconds each wave takes to cross the start mat
+ *   --single          one struct per POST, as the real exporter sends (default: 200 per POST)
+ *   --conc 32         parallel POSTs with --single
  *   --dry-run         print the plan, push nothing
  *
  * Pushes are Evento exporter structs (the format the CMS writes into the RR
@@ -205,7 +212,8 @@ async function run(opts) {
   if (opts.join && !saved) throw new Error('no running race to join (race-sim:gun not set)');
   const startMs = saved || Date.now() + 20000; // gun in 20 s: time to open the map
   const seed = Number(opts.seed) || 1;
-  const plan = planRace({ athletes, contests, splits, startMs, tz: race.time_zone, scale, seed });
+  const plan = planRace({ athletes, contests, splits, startMs, tz: race.time_zone, scale, seed,
+    waveGapS: Number(opts['wave-gap']) || 60, startSpreadS: Number(opts['start-spread']) || 30 });
 
   const rand = rng(seed + 1);
   const tracking = new Set(contests.filter((c) => c.is_tracking).map((c) => String(c.contest_id)));
@@ -234,7 +242,7 @@ async function run(opts) {
   await redis.set(`race-sim:gun:${race.id}`, String(startMs), 'EX', 86400);
   console.log(`reset (${cleared} Redis keys), race live — gun at ${new Date(startMs).toLocaleTimeString()}`);
 
-  let next = 0; let pushed = 0; let lastGps = 0; let lastLog = 0; let errors = 0;
+  let next = 0; let pushed = 0; let lastGps = 0; let lastLog = 0; let errors = 0; let lat = [];
   const gpsEvery = (Number(opts['gps-every']) || 15) * 1000;
   const lastAt = plan.crossings.length ? plan.crossings[plan.crossings.length - 1].at : startMs;
   const gpsUntil = trackers.length ? Math.max(...trackers.map((t) => t.plan.points[t.plan.points.length - 1].at)) + 60000 : 0;
@@ -242,14 +250,30 @@ async function run(opts) {
     const now = Date.now();
     const due = [];
     while (next < plan.crossings.length && plan.crossings[next].at <= now) due.push(plan.crossings[next++].rec);
-    for (let i = 0; i < due.length; i += 200) {
-      try { await post(url, due.slice(i, i + 200)); pushed += Math.min(200, due.length - i); } catch (e) { errors++; console.error(e.message); }
+    if (opts.single) {
+      // One struct per request, like the exporter; `conc` in flight at once.
+      const conc = Number(opts.conc) || 32; let k = 0;
+      await Promise.all(Array.from({ length: Math.min(conc, due.length) }, async () => {
+        while (k < due.length) {
+          const rec = due[k++]; const t0 = Date.now();
+          try { await post(url, rec); pushed++; lat.push(Date.now() - t0); } catch (e) { errors++; if (errors < 20 || errors % 500 === 0) console.error(e.message); }
+        }
+      }));
+    } else {
+      for (let i = 0; i < due.length; i += 200) {
+        try { await post(url, due.slice(i, i + 200)); pushed += Math.min(200, due.length - i); } catch (e) { errors++; console.error(e.message); }
+      }
     }
     if (trackers.length && now - lastGps >= gpsEvery && now >= startMs) { await writeGps(race.id, trackers, contestKm, now); lastGps = now; }
     if (now - lastLog >= 15000) {
       const left = Math.max(0, Math.round((lastAt - now) / 1000));
       const alive = trackers.filter((t) => now < t.deadAt).length;
-      console.log(`${new Date(now).toLocaleTimeString()}  pushed ${pushed}/${plan.crossings.length}${errors ? ` · ${errors} errors` : ''}${trackers.length ? ` · GPS ${alive}/${trackers.length} alive` : ''} · ${Math.floor(left / 60)}m${left % 60}s to go`);
+      lat.sort((x, y) => x - y);
+      const p = (q) => (lat.length ? lat[Math.min(lat.length - 1, Math.floor(lat.length * q))] : 0);
+      const behind = Math.round((now - (plan.crossings[next]?.at ?? now)) / 1000);
+      const latTxt = lat.length ? ` · POST p50 ${p(0.5)} ms p95 ${p(0.95)} ms${behind > 5 ? ` · ${behind}s behind` : ''}` : '';
+      lat = [];
+      console.log(`${new Date(now).toLocaleTimeString()}  pushed ${pushed}/${plan.crossings.length}${latTxt}${errors ? ` · ${errors} errors` : ''}${trackers.length ? ` · GPS ${alive}/${trackers.length} alive` : ''} · ${Math.floor(left / 60)}m${left % 60}s to go`);
       lastLog = now;
     }
     await sleep(1000);
@@ -269,6 +293,37 @@ async function gpsOnly(race, trackers, contestKm, every) {
   console.log('GPS done');
 }
 
+const SYN_FROM = 100000; // synthetic bibs/athlete ids start here, clear of the 104 real test athletes
+
+async function shrink() {
+  const race = await simRace();
+  const a = await pool.query(`DELETE FROM v2.athletes WHERE race_id = $1 AND raceno ~ '^[0-9]+$' AND raceno::bigint >= $2`, [race.id, SYN_FROM]);
+  const r = await pool.query('DELETE FROM v2.rr_results WHERE race_id = $1', [race.id]);
+  const k = await delKeys(`redis_splits:${race.id}:*`);
+  console.log(`race ${race.id}: removed ${a.rowCount} synthetic athletes, ${r.rowCount} rr_results rows, ${k} Redis keys`);
+}
+
+/** Load test startlist: `--athletes N` synthetic entrants spread over the contests by `--mix`. */
+async function grow(opts) {
+  const race = await simRace();
+  const total = Number(opts.athletes) || 35000;
+  const contests = (await pool.query('SELECT contest_id FROM v2.contests WHERE race_id = $1 ORDER BY sort_order, name', [race.id])).rows.map((r) => Number(r.contest_id));
+  const mix = opts.mix ? String(opts.mix).split(',').map(Number) : contests.map(() => 1);
+  const sum = mix.reduce((a, b) => a + b, 0);
+  await shrink();
+  let from = SYN_FROM; const made = [];
+  for (let i = 0; i < contests.length; i++) {
+    const n = i === contests.length - 1 ? total - made.reduce((a, b) => a + b, 0) : Math.round(total * (mix[i] || 0) / sum);
+    await pool.query(
+      `INSERT INTO v2.athletes (race_id, name, raceno, athlete_id, contest, entry_type, edition, first_name, last_name)
+       SELECT $1, 'Sim Runner ' || g, g::text, g::text, $2, 'Individual', '2027', 'Sim', 'Runner ' || g
+         FROM generate_series($3::bigint, $4::bigint) g`,
+      [race.id, contests[i], from, from + n - 1]);
+    made.push(n); from += n;
+  }
+  console.log(`race ${race.id}: ${total} synthetic athletes — ${contests.map((c, i) => `contest ${c}: ${made[i]}`).join(', ')}`);
+}
+
 async function stop() {
   const race = await simRace();
   await pool.query(`UPDATE v2.races SET live_state = 'done', live_until = NOW() WHERE id = $1`, [race.id]);
@@ -282,6 +337,8 @@ async function main() {
   if (cmd === 'setup') await setup(opts);
   else if (cmd === 'run') await run(opts);
   else if (cmd === 'stop') await stop();
+  else if (cmd === 'grow') await grow(opts);
+  else if (cmd === 'shrink') await shrink();
   else console.log('usage: node scripts/race-sim.js setup [--rebuild] | run [--scale 10] [--limit 100] [--gps 15] [--gps-dead 0.3] [--gps-bibs 2,5] [--join] [--seed 1] [--target URL] [--dry-run] | stop');
 }
 

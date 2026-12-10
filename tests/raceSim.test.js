@@ -63,3 +63,14 @@ test('positionAt interpolates between mats and parks at the finish', () => {
   expect(mid.moving).toBe(true);
   expect(positionAt(a, a.points[2].at + 60000)).toMatchObject({ km: 10, pct: 100, moving: false });
 });
+
+test('startSpreadS spreads a wave across the start mat; waveGapS spaces the contests', () => {
+  const startsOf = (plan, cid) => plan.crossings.filter((c) => c.rec.start === 1 && c.rec.contestid === cid).map((c) => c.at - startMs);
+  const narrow = planRace({ ...base, startSpreadS: 30, waveGapS: 60 });
+  const wide = planRace({ ...base, startSpreadS: 600, waveGapS: 900 });
+  const n1 = startsOf(narrow, 1); const w1 = startsOf(wide, 1); const w2 = startsOf(wide, 2);
+  expect(Math.max(...n1)).toBeLessThanOrEqual(30000);
+  expect(Math.max(...w1)).toBeLessThanOrEqual(600000);
+  expect(Math.max(...w1)).toBeGreaterThan(30000);            // actually spread, not bunched at the gun
+  expect(Math.min(...w2)).toBeGreaterThanOrEqual(900000);    // contest 2 starts one wave gap later
+});
