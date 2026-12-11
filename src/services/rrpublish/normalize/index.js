@@ -224,7 +224,7 @@ async function normalizedList(rrId, params = {}) {
       ['key', str(cfg.key)],
       ['listname', str(list.Name)],
       ['page', tab],
-      ['contest', tab === 'results' ? contest : '0'],
+      ['contest', contest],
       ['r', r],
     ];
     if (groupKey !== '') {
@@ -238,32 +238,33 @@ async function normalizedList(rrId, params = {}) {
     return buildQuery(pairs);
   };
 
+  // Contest fallback: a list is not guaranteed to exist for every contest —
+  // 406086 publishes "Resultat|Live" for contest 2 only, and 434421's start
+  // list belongs to contest 1. RaceResult answers the 0/all default with
+  // "list not found" (a 404 since Dec 2026, a 200 error body before), so try
+  // the requested contest, then the one the list definition names, then 0.
+  const contestOrder = [...new Set(
+    [tab === 'results' ? contest : '0', str(list.Contest ?? ''), '0'].filter((c) => c !== ''),
+  )];
+
   // Key-lag retry: RaceResult's session key can lag the /config call that
   // minted it — a /list fired immediately after can 400 transiently. On
   // failure, re-mint the key with a cache-bypassed config refetch.
   let data = null;
-  for (let attempt = 0; attempt < 3 && !data; attempt++) {
+  for (let attempt = 0; attempt < 3 && !data?.list; attempt++) {
     if (attempt > 0) {
       await sleep(350);
       const fresh = await fetchMergedConfig(rrId, tab, lang, { bypassCache: true });
       if (fresh.config) { config = fresh.config; stale = stale || fresh.stale; }
     }
-    ({ json: data } = await getJson(rrId, `${pathFor(config)}/list?${queryFor(config)}`));
-  }
-  if (!data) return { status: 502, stale, body: { error: 'Upstream RaceResult request failed' } };
-
-  // Contest fallback: a list is not guaranteed to exist for every contest —
-  // 406086 publishes "Resultat|Live" for contest 2 only, and answers
-  // {"error":"list not found"} for the 0/all default. Retry with the contest
-  // the list definition itself names, then with 0.
-  if (!data.list) {
-    for (const alt of [str(list.Contest ?? ''), '0']) {
-      if (alt === '' || alt === contest) continue;
-      contest = alt;
-      const { json: retry } = await getJson(rrId, `${pathFor(config)}/list?${queryFor(config)}`);
-      if (retry?.list) { data = retry; break; }
+    for (const c of contestOrder) {
+      contest = c;
+      const { json } = await getJson(rrId, `${pathFor(config)}/list?${queryFor(config)}`);
+      if (json) data = json;
+      if (json?.list) break;
     }
   }
+  if (!data) return { status: 502, stale, body: { error: 'Upstream RaceResult request failed' } };
 
   const listFormat = (data.list && typeof data.list === 'object') ? data.list : {};
   const dataFields = Array.isArray(data.DataFields) ? data.DataFields : [];
