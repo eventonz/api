@@ -5,6 +5,7 @@ const { v2RaceObj } = require('../../services/v2RaceConfig');
 const { buildHeader } = require('../../services/splits/buildHeader');
 const athleteDetailV2 = require('../../services/splits/athleteDetailV2');
 const v2rr = require('../../services/splits/v2rr');
+const { applyTimerStatus } = require('../../services/splits/timerStatus');
 const { startOnlyAsPoint } = require('../../services/splits/startOnlyPoint');
 const v2racetec = require('../../services/splits/v2racetec');
 const v2sportsplits = require('../../services/splits/v2sportsplits');
@@ -210,6 +211,24 @@ async function buildFromRaceTec({ v2RaceId, event_id, athleteId, bib, contest, l
 }
 
 /**
+ * The timer's status for an athlete (v2.athletes.timer_status: dnf | dsq |
+ * dns, mirrored from RaceResult by the worker). '' when regular, unknown, or
+ * the column isn't there yet.
+ */
+async function timerStatusFor({ v2RaceId = null, eventId = null, athleteId, bib }) {
+  if (!(v2RaceId || eventId) || !(athleteId || bib)) return '';
+  const { rows } = await pool.query(
+    `SELECT a.timer_status FROM v2.athletes a JOIN v2.races r ON r.id = a.race_id
+      WHERE ($1::bigint IS NULL OR a.race_id = $1::bigint)
+        AND ($2::text IS NULL OR r.event_id::text = $2::text)
+        AND (a.athlete_id = $3 OR ($4 <> '' AND a.raceno::text = $4))
+      ORDER BY (a.athlete_id = $3) DESC, a.updated_at DESC NULLS LAST, a.id DESC LIMIT 1`,
+    [v2RaceId || null, eventId == null ? null : String(eventId), String(athleteId || ''), String(bib || '')]
+  ).catch(() => ({ rows: [] }));
+  return String(rows[0]?.timer_status || '');
+}
+
+/**
  * Build the athlete-detail document from the v2-native redis_splits cache.
  * Returns null when the athlete has no cached records (caller falls through
  * to the platform bridge / v2 config path).
@@ -235,6 +254,7 @@ async function buildFromV2Redis({ v2RaceId, event_id, athleteId, bib, contest })
     v2RaceId, athleteId, raceobj, contest: contestId,
   });
   if (!result) return null;
+  applyTimerStatus(result.livetiming, await timerStatusFor({ v2RaceId, athleteId, bib }));
 
   const rObj = raceobj || { events: [], timezone: 'UTC' };
   const evt = (rObj.events || []).find(
@@ -338,6 +358,7 @@ async function buildFromV2Config({ event_id, athleteId, bib, contest }) {
     // leg's rr_legid — match them the way the live transformer (v2rr.js) does.
     legs: legsFromResults(evt, byRr),
   };
+  applyTimerStatus(livetiming, await timerStatusFor({ eventId: event_id, athleteId, bib }));
 
   const header = buildHeader(livetiming, raceobj, { bib, athleteId, contest: contestId });
   return withSummarySplits(athleteDetailV2.build(livetiming, raceobj, evt.display_settings, header), evt);

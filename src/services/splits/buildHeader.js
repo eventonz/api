@@ -156,10 +156,15 @@ function buildSummaryItem(livetiming, raceobj) {
   // Race over (v2 lifecycle done): non-finishers stopped somewhere on course —
   // don't keep their clock running for days.
   // Apps (100.0.23+) show DID NOT FINISH for a started athlete with status 'dnf'.
-  if (!isFinished && raceobj?.live_state === 'done') {
+  // The timer can also say so before the race is done (DNF / DSQ set in
+  // RaceResult → v2.athletes.timer_status, see timerStatus.js); a DSQ reads
+  // as 'dnf' to today's apps, with the timer's own word in timer_status.
+  const timer = String(livetiming.timer_status || '');
+  if (!isFinished && (raceobj?.live_state === 'done' || timer === 'dnf' || timer === 'dsq')) {
     shouldTick = false;
     if (isStarted) summary.top.status = 'dnf';
   }
+  if (timer) summary.top.timer_status = timer;
 
   summary.top.live = { racetime: liveRaceTime, ticking: shouldTick };
   return { type: 'summary', data: summary };
