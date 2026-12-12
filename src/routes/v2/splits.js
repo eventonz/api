@@ -5,6 +5,7 @@ const { v2RaceObj } = require('../../services/v2RaceConfig');
 const { buildHeader } = require('../../services/splits/buildHeader');
 const athleteDetailV2 = require('../../services/splits/athleteDetailV2');
 const v2rr = require('../../services/splits/v2rr');
+const { startOnlyAsPoint } = require('../../services/splits/startOnlyPoint');
 const v2racetec = require('../../services/splits/v2racetec');
 const v2sportsplits = require('../../services/splits/v2sportsplits');
 const sportsplits = require('../../services/sportsplits');
@@ -255,6 +256,7 @@ async function buildFromV2Redis({ v2RaceId, event_id, athleteId, bib, contest })
  */
 function withSummarySplits(doc, evt) {
   if (!doc?.version2?.items) return doc;
+  startOnlyAsPoint(doc);  // start-only athletes read ON COURSE in the apps
   const ids = new Set((evt?.summary_split_ids || []).map(String));
   const labels = (evt?.splits || []).filter((s) => ids.has(String(s.id))).map((s) => s.name).filter(Boolean);
   // CMS "Short" labels (v2.splits.short_name), keyed by the full name the app
