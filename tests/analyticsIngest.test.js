@@ -60,3 +60,43 @@ test('a backlog larger than the old 500 cap is accepted, queued in chunks', asyn
   expect(mockRedis.rpush).toHaveBeenCalledTimes(3);
   expect(pushed()).toHaveLength(2500);
 });
+
+describe('GET summary — android_unmeasured', () => {
+  const db = require('../src/config/database');
+  beforeEach(() => {
+    db.query.mockReset();
+    db.query.mockImplementation(async (sql) => {
+      if (/v2\.device_tokens/.test(sql)) return { rows: [{ devices: 1602, installs: 1516 }] };
+      if (/COUNT\(DISTINCT device_id\)/.test(sql)) return { rows: [{ devices: '4609' }] };
+      if (/AS sessions/.test(sql)) return { rows: [{ sessions: '17255' }] };
+      return { rows: [] };
+    });
+  });
+
+  test('app scope reports Android phones missing from the usage log', async () => {
+    const app = await build();
+    const res = await app.inject({ method: 'GET', url: '/v2/analytics/summary?app_id=33&days=30' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ unique_devices: 4609, android_unmeasured: { devices: 1602, installs: 1516 } });
+    const call = db.query.mock.calls.find(([sql]) => /v2\.device_tokens/.test(sql));
+    expect(call[1]).toEqual([33, '30 days']);
+  });
+
+  test('event scope does not estimate (push registration is per app)', async () => {
+    const app = await build();
+    const res = await app.inject({ method: 'GET', url: '/v2/analytics/summary?app_id=33&event_id=some-event' });
+    expect(res.json().android_unmeasured).toBeNull();
+    expect(db.query.mock.calls.some(([sql]) => /v2\.device_tokens/.test(sql))).toBe(false);
+  });
+
+  test('a failing estimate never breaks the summary', async () => {
+    db.query.mockImplementation(async (sql) => {
+      if (/v2\.device_tokens/.test(sql)) throw new Error('no table');
+      return { rows: [] };
+    });
+    const app = await build();
+    const res = await app.inject({ method: 'GET', url: '/v2/analytics/summary?app_id=33' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().android_unmeasured).toBeNull();
+  });
+});

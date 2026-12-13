@@ -16,7 +16,9 @@
  *   the request path. Falls back to a direct insert if Redis is down.
  *
  * GET /v1/analytics/summary?app_id=&event_id=&days=30
- *   Reads the analytics_daily rollup (plus nothing else — raw stays cold).
+ *   Reads the analytics_daily rollup, the raw log for period uniques and
+ *   sessions, and (app scope) `android_unmeasured` {devices, installs}: Android
+ *   phones known from push registration but missing from the usage log.
  *
  * Auth: standard bearer scope (the app already holds eventoApiToken).
  * Privacy: device ids are app-generated anonymous UUIDs; no PII arrives here.
@@ -193,10 +195,37 @@ async function analyticsRoutes(app) {
       rawParams
     );
 
+    // Android phones the usage log cannot see. Builds up to 100.0.22 had
+    // every usage batch refused, but they did register for push — so count
+    // Android devices active in the window (registered or last seen) that
+    // never appear in the usage log. An estimate and a floor: phones that
+    // declined notifications are in neither place. App scope only.
+    let android = null;
+    if (!eventId) {
+      try {
+        const { rows: est } = await pool.query(
+          `WITH measured AS (
+             SELECT DISTINCT device_id FROM analytics_events
+             WHERE app_id = $1 AND ts > now() - $2::interval
+               AND platform = 'android' AND app_version IS NOT NULL
+           )
+           SELECT COUNT(DISTINCT t.device_id)::int AS devices,
+                  COUNT(DISTINCT t.device_id) FILTER (WHERE t.created_at > now() - $2::interval)::int AS installs
+           FROM v2.device_tokens t
+           WHERE t.app_id = $1 AND t.platform = 'android'
+             AND GREATEST(t.created_at, COALESCE(t.last_seen_at, t.created_at)) > now() - $2::interval
+             AND NOT EXISTS (SELECT 1 FROM measured m WHERE m.device_id = t.device_id)`,
+          [appId, `${days} days`]
+        );
+        android = { devices: Number(est[0]?.devices ?? 0), installs: Number(est[0]?.installs ?? 0) };
+      } catch { android = null; }
+    }
+
     return {
       app_id: appId, event_id: eventId || null, days,
       unique_devices: Number(uniq[0]?.devices ?? 0),
       sessions: Number(sess[0]?.sessions ?? 0),
+      android_unmeasured: android,
       totals: rows, by_day: byDay, by_event: byEvent,
     };
   });
