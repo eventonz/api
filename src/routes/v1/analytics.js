@@ -5,8 +5,11 @@
  *   Body: {
  *     app_id: 901,
  *     device: { id, platform, app_version, os_version },
- *     events: [ { name, ts, event_id?, key?, props? }, ... ]   // ≤ 500
+ *     events: [ { name, ts, event_id?, key?, props? }, ... ]   // ≤ 20,000
  *   }
+ *   app_id is also accepted inside `device` — the Android app (up to
+ *   100.0.22) sends it there, and its unsent backlog arrives as one large
+ *   batch, hence the high cap and body limit.
  *   The app batches (foreground flush / 30s while active); this route only
  *   validates and buffers into the Redis list `analytics_queue` — the PG write
  *   happens in analyticsWorker. Race-weekend load never touches Postgres from
@@ -23,13 +26,15 @@ const pool  = require('../../config/database');
 const redis = require('../../config/redis');
 
 const QUEUE_KEY   = 'analytics_queue';
-const MAX_EVENTS  = 500;
+const MAX_EVENTS  = 20_000;
+const BODY_LIMIT  = 8 * 1024 * 1024;
+const PUSH_CHUNK  = 1000;
 const NAME_RE     = /^[a-z][a-z0-9_]{0,39}$/;
 const MAX_QUEUE   = 500_000; // backstop against a runaway client
 
 const EVENT_SCHEMA = {
   type: 'object',
-  required: ['app_id', 'device', 'events'],
+  required: ['device', 'events'],
   properties: {
     app_id: { type: 'integer' },
     device: {
@@ -40,6 +45,7 @@ const EVENT_SCHEMA = {
         platform:    { type: 'string', maxLength: 10 },
         app_version: { type: 'string', maxLength: 20 },
         os_version:  { type: 'string', maxLength: 20 },
+        app_id:      { type: 'integer' },
       },
     },
     events: {
@@ -61,8 +67,15 @@ const EVENT_SCHEMA = {
   },
 };
 
+/** The app id: top level (iOS, web) or inside `device` (Android ≤ 100.0.22). */
+function appIdOf(body) {
+  const id = body.app_id ?? body.device?.app_id;
+  return Number.isInteger(id) ? id : null;
+}
+
 function cleanRows(body) {
-  const { app_id, device, events } = body;
+  const { device, events } = body;
+  const app_id = appIdOf(body);
   const rows = [];
   for (const e of events) {
     if (!NAME_RE.test(e.name)) continue;
@@ -104,14 +117,17 @@ async function insertDirect(rows) {
 }
 
 async function analyticsRoutes(app) {
-  app.post('/', { schema: { body: EVENT_SCHEMA } }, async (request, reply) => {
+  app.post('/', { schema: { body: EVENT_SCHEMA }, bodyLimit: BODY_LIMIT }, async (request, reply) => {
+    if (appIdOf(request.body) === null) return reply.code(400).send({ error: 'app_id required' });
     const rows = cleanRows(request.body);
     if (!rows.length) return reply.code(202).send({ queued: 0 });
 
     try {
       const depth = await redis.llen(QUEUE_KEY);
       if (depth > MAX_QUEUE) return reply.code(202).send({ queued: 0, dropped: rows.length });
-      await redis.rpush(QUEUE_KEY, ...rows.map((r) => JSON.stringify(r)));
+      for (let i = 0; i < rows.length; i += PUSH_CHUNK) {
+        await redis.rpush(QUEUE_KEY, ...rows.slice(i, i + PUSH_CHUNK).map((r) => JSON.stringify(r)));
+      }
     } catch {
       // Redis down — analytics must never 500 the app; write through.
       try { await insertDirect(rows); } catch { return reply.code(202).send({ queued: 0 }); }
@@ -187,3 +203,5 @@ async function analyticsRoutes(app) {
 }
 
 module.exports = analyticsRoutes;
+module.exports.appIdOf = appIdOf;
+module.exports.cleanRows = cleanRows;
